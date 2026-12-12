@@ -6,8 +6,10 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
+import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -206,8 +208,41 @@ public class UsbAPI {
                 return -1;
             }
 
+            claimCdcInterfaces(connection, device);
+
             openDevices.put(fd, connection);
             return fd;
+        }
+
+        /**
+         * Detach Android's cdc_acm driver from CDC-ACM interfaces.
+         *
+         * A USB Host API app calls claimInterface(iface, true) before it uses a
+         * serial device; cdc_acm otherwise owns the interface and every usbfs
+         * client that receives the raw descriptor fails with EBUSY. Doing it
+         * here is what makes termux-usb behave like those apps. Other classes
+         * keep the old behaviour: a forced claim would take a mass-storage or
+         * HID device away from Android.
+         */
+        protected void claimCdcInterfaces(@NonNull UsbDeviceConnection connection,
+                                          @NonNull UsbDevice device) {
+            for (int i = 0; i < device.getInterfaceCount(); i++) {
+                UsbInterface usbInterface = device.getInterface(i);
+                int interfaceClass = usbInterface.getInterfaceClass();
+                if (interfaceClass != UsbConstants.USB_CLASS_COMM &&
+                        interfaceClass != UsbConstants.USB_CLASS_CDC_DATA) {
+                    continue;
+                }
+                try {
+                    boolean claimed = connection.claimInterface(usbInterface, true);
+                    Logger.logVerbose(LOG_TAG, "Force-claim CDC interface "
+                            + usbInterface.getId() + " of \"" + device.getDeviceName()
+                            + "\": " + claimed);
+                } catch (Exception exception) {
+                    Logger.logError(LOG_TAG, "Force-claim of interface "
+                            + usbInterface.getId() + " failed: " + exception);
+                }
+            }
         }
 
 
